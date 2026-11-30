@@ -43,6 +43,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="出力形式。excel は Excel に貼り付け可能は TSV 形式です",        
     )
     parser.add_argument(
+        "--sort-order",
+        choices=("platform", "natural"),
+        default="platform",
+        help=(
+            "ソート方式。platform はWindows論理比較を行い、"
+            "それ以外のOSでは自然順を使います"
+        ),
+    )
+    parser.add_argument(
         "--exclude-dir",
         action="append",
         default=[],
@@ -160,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
             output_format=args.format,
             excluded_dirs=args.exclude_dir,
             config=config,
+            sort_order=args.sort_order,
         )
     except (OSError, ValueError, ValidationError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)

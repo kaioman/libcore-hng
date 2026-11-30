@@ -13,6 +13,8 @@ TreeStyle = Literal["normal", "stylish"]
 """ ツリーの罫線スタイルの種類を表す型エイリアス """
 TreeFormat = Literal["tree", "excel"]
 """ 出力形式の種類を表す型エイリアス """
+SortOrder = Literal["platform", "natural"]
+""" ソート方式を表す型エイリアス """
 
 # Windows の論理的な文字列比較関数をロードする
 _WINDOWS_LOGICAL_COMPARE = None
@@ -41,7 +43,11 @@ def _natural_sort_key(name: str) -> tuple[tuple[int, int | str], ...]:
         if part
     )
 
-def _compare_entries(left: os.DirEntry[str], right: os.DirEntry[str]) -> int:
+def _compare_entries(
+    left: os.DirEntry[str], 
+    right: os.DirEntry[str],
+    sort_order: SortOrder
+) -> int:
     """
     ディレクトリエントリを比較するための関数
 
@@ -51,6 +57,8 @@ def _compare_entries(left: os.DirEntry[str], right: os.DirEntry[str]) -> int:
         比較対象の左側のディレクトリエントリ
     right : os.DirEntry[str]
         比較対象の右側のディレクトリエントリ
+    sort_order : SortOrder
+        ディレクトリのソート方式
     """
 
     # ディレクトリとファイルを区別してソートする
@@ -58,14 +66,14 @@ def _compare_entries(left: os.DirEntry[str], right: os.DirEntry[str]) -> int:
     right_is_dir = right.is_dir(follow_symlinks=False)
     if left_is_dir != right_is_dir:
         return -1 if left_is_dir else 1
-    
-    # Windows の場合は論理的な文字列比較を使用する
-    if _WINDOWS_LOGICAL_COMPARE is not None:
+
+    # Windows の論理的な文字列比較を使用する場合は、Windows の論理的な文字列比較関数を使用する
+    if sort_order == "platform" and _WINDOWS_LOGICAL_COMPARE is not None:
         result = _WINDOWS_LOGICAL_COMPARE(left.name, right.name)
         if result:
             return result
-
-    # それ以外の場合は自然順序でソートする
+    
+    # natural, またはWindows以外のplatformでは自然順序を使用する
     left_key = _natural_sort_key(left.name)
     right_key = _natural_sort_key(right.name)
     if left_key != right_key:
@@ -96,6 +104,7 @@ def render_directory_tree(
     output_format: TreeFormat = "tree",
     excluded_dirs: Iterable[str] = (),
     config: DirectoryTreeConfig | None = None,
+    sort_order: SortOrder = "platform",
 ) -> str:
     """
     ディレクトリ構成をツリーまたはExcel向けTSVで出力する
@@ -112,7 +121,9 @@ def render_directory_tree(
         除外するディレクトリ名のリスト, by default ()
     config : DirectoryTreeConfig | None, optional
         設定データ, by default None
-    
+    sort_order : SortOrder
+        ディレクトリのソート方式
+
     Returns
     -------
     str
@@ -131,6 +142,8 @@ def render_directory_tree(
         raise ValueError(f"未対応のスタイルです: {style}")
     if output_format not in ("tree", "excel"):
         raise ValueError(f"未対応の出力形式です: {output_format}")
+    if sort_order not in ("platform", "natural"):
+        raise ValueError(f"未対応のソート方式です: {sort_order}")
 
     # 設定データを使用する場合は、指定されたスタイルに応じて罫線スタイルを取得する
     tree_config = config or DirectoryTreeConfig()
@@ -180,7 +193,11 @@ def render_directory_tree(
                 and entry.name.casefold() in excluded_names
             )
         ]
-        entries.sort(key=cmp_to_key(_compare_entries))
+        entries.sort(
+            key=cmp_to_key(
+                lambda left, right: _compare_entries(left, right, sort_order)
+            )
+        )
 
         # ディレクトリ内のエントリを走査して、ツリーの行と Excel 向け TSV の行を生成する
         for index, entry in enumerate(entries):

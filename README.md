@@ -122,6 +122,7 @@ decrypt-to-encrypt configs/test-config.json.enc --secret-key <Fernetの秘密鍵
 directory-tree .
 directory-tree . --style stylish --exclude-dir .git --exclude-dir node_modules
 directory-tree . --format excel
+directory-tree . --sort-order natural
 directory-tree D:/data --config D:/settings/directory-tree.json
 ```
 
@@ -129,6 +130,7 @@ directory-tree D:/data --config D:/settings/directory-tree.json
 | --- | --- | --- |
 | `--style normal\|stylish` | ツリーの罫線スタイル | `normal` |
 | `--format tree\|excel` | `tree` は罫線付き表示、`excel` は `depth`、`type`、`name`、`relative_path` 列のTSV形式 | `tree` |
+| `--sort-order platform|natural` | `platform` はWindowsでWindows論理比較を使い、Linux/macOSでは自然順を使います。`natural` は全OS共通の自然順です | `platform` |
 | `--exclude-dir NAME` | 指定名のディレクトリを除外します。複数回指定でき、階層内の同名ディレクトリすべてに適用されます（大文字・小文字を区別しません） | なし |
 | `--config FILE` | directory-tree専用のJSON設定ファイルを明示して読み込みます | なし |
 
