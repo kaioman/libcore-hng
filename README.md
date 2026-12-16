@@ -11,6 +11,46 @@ libcore-hng は、設定管理・ロギング・例外処理・暗号化・フ�
 - GCP Secret Manager との連携
 - Excel / JSON / ファイル操作の補助
 
+## インストール
+
+リポジトリを取得した後、以下の操作をプロジェクトのルートディレクトリで実行します。
+
+### 仮想環境の作成と有効化
+
+```bash
+python -m venv env
+```
+
+仮想環境を有効化します。
+
+```bash
+# macOS / Linux
+. env/bin/activate
+
+# Windows PowerShell
+. env/Scripts/Activate.ps1
+
+```
+
+### ライブラリと実行時依存パッケージのインストール
+
+有効化した仮想環境に、ライブラリ本体と実行時依存パッケージをインストールします。
+
+```bash
+python -m pip install .
+```
+
+### 開発時依存パッケージもインストールする場合
+
+開発時依存パッケージも含める場合は、pip 25.1 以降を使用してください。`--group dev` は `pyproject.toml` の `[dependency-group].dev` を指定します。
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install --group dev -e .
+```
+
+`-e .` は、リポジトリ内のソースを編集可能な状態でインストールします。このコマンドでは、実行時依存パッケージと開発依存パッケージの両方が仮想環境にインストールされます。
+
 ## 利用上の注意
 
 - このリポジトリは共通ライブラリであり、業務ロジックを持つアプリケーション本体ではありません。
