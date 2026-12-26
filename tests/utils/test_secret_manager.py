@@ -74,6 +74,7 @@ def test_get_secret_uses_custom_wif_and_forwards_version(monkeypatch):
         project_number="123456",
     )
     monkeypatch.setattr(app_gcp, "gcp_config", config)
+    monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
 
     calls = []
 
