@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Union, Optional, Dict, Any
 from google.cloud import secretmanager
 from cryptography.fernet import Fernet, InvalidToken
-from libcore_hng.exceptions import CryptoException
+from libcore_hng.exceptions import CryptoException, SecretManagerException
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
 import base64
@@ -76,7 +76,10 @@ def _get_secret_with_wif(
     sts_scope: str,
     sts_subject_token_type: str,
     iam_credentials_url_base: str,
-    kid: str) -> Optional[bytes]:
+    kid: str,
+    version:str = "latest",
+    project_id: Optional[str] = None
+    ) -> bytes:
     """
     Workload Identity Federation を使用して Secret Manager からシークレットを取得する
 
@@ -98,11 +101,15 @@ def _get_secret_with_wif(
         秘密鍵ファイルのパス
     kid : str
         JWTヘッダーのKey ID(KID)
+    version : str
+        Secretのバージョン
+    project_id : str
+        GCPプロジェクトID
 
     Returns
     -------
-    Optional[bytes]
-        取得したシークレットのバイト列。見つからない場合はNone
+    bytes
+        取得したシークレットのバイト列
 
     Raises
     ------
@@ -140,11 +147,155 @@ def _get_secret_with_wif(
         client = secretmanager.SecretManagerServiceClient(
             credentials=google.oauth2.credentials.Credentials(final_access_token)
         )
-        name = f"projects/{project_number}/secrets/{secret_id}/versions/latest"
-        response = client.access_secret_version(request={"name": name})
-        return response.payload.data
+        resource_project_id = project_id or project_number
+        return _access_secret_version(
+            client,
+            secret_id,
+            version,
+            resource_project_id,
+        )
     except Exception as e:
-        raise CryptoException(f"Workload Identity Federation経由でのSecret Managerからの鍵取得に失敗しました: {e}")
+        raise SecretManagerException(
+            "Workload Identity Federation経由でのSecret Managerからの鍵取得に失敗しました"
+        ) from e
+
+def get_secret(
+    secret_id: str,
+    version: str = "latest",
+    project_id: Optional[str] = None,
+) -> bytes:
+    """
+    指定したGCP Secret Managerシークレットを取得する
+    
+    戻り値はRawByte列。JSONやテキストへの変換は呼び出し側で実施する
+
+    Parameters
+    ----------
+    secret_id: str
+        Secret ManagerのシークレットID
+    version: str, optional
+        バージョン番号または ``latest``
+    project_id: str, optional
+        GCPプロジェクトID。未指定時は環境変数またはGCP設定を使用する
+    
+    Returns
+    -------
+    bytes
+        取得したシークレットのバイト列
+
+    Raises
+    ------
+    ValueError
+        Secret ID、バージョン、プロジェクトIDの形式が不正
+    SecretManagerException
+        設定不足またはSecret Managerへのアクセスに失敗した
+    """
+
+    # 入力値の検証
+    if not isinstance(secret_id, str) or not secret_id.strip() or "/" in secret_id:
+        raise ValueError("secret_idが不正です")
+    if not isinstance(version, str) or not version.strip() or "/" in version:
+        raise ValueError("versionが不正です")
+    if project_id is not None and (
+        not isinstance(project_id, str)
+        or not project_id.strip()
+        or "/" in project_id
+    ):
+        raise ValueError("project_idが不正です")
+
+    # 循環参照を避けるため関数内でインポート
+    import libcore_hng.configs.gcp as app_gcp
+    # GCP設定を取得
+    gcp_config = app_gcp.gcp_config or GcpConfig()
+
+    # GCPプロジェクトIDの解決
+    resolved_project_id = (
+        project_id
+        or os.environ.get("GCP_PROJECT_ID")
+        or gcp_config.project_id
+    )
+
+    # Workload Identity Federation が有効な場合はそちらを優先してシークレットを取得
+    if gcp_config.use_custom_wif_flow:
+        project_number = os.environ.get("GCP_PROJECT_NUMBER") or gcp_config.project_number
+        pool_id = os.environ.get("GCP_WIF_POOL_ID") or gcp_config.pool_id
+        provider_id = os.environ.get("GCP_WIF_PROVIDER_ID") or gcp_config.provider_id
+        issuer = os.environ.get("GCP_WIF_ISSUER") or gcp_config.issuer
+        kid = os.environ.get("GCP_WIF_KID") or gcp_config.kid
+        private_key_path = os.environ.get(
+            "WIF_PRIVATE_KEY_PATH",
+            os.path.expanduser("~/.config/gcp/secret/dev/uw_private_key.pem"),
+        )
+
+        # Workload Identity Federation 経由でシークレットを取得
+        return _get_secret_with_wif(
+            secret_id,
+            project_number,
+            pool_id,
+            provider_id,
+            gcp_config.service_account_email,
+            issuer,
+            private_key_path,
+            gcp_config.sts_url,
+            gcp_config.sts_grant_type,
+            gcp_config.sts_requested_token_type,
+            gcp_config.sts_scope,
+            gcp_config.sts_subject_token_type,
+            gcp_config.iam_credentials_url_base,
+            kid,
+            version,
+            resolved_project_id,
+        )
+
+    # 環境変数または通常のGCP認証で取得
+    if not resolved_project_id:
+        raise SecretManagerException("GCPプロジェクトIDが設定されていません")
+
+    # Secret Managerクライアントを作成してシークレットを取得
+    try:
+        client = secretmanager.SecretManagerServiceClient()
+        return _access_secret_version(
+            client,
+            secret_id,
+            version,
+            resolved_project_id,
+        )
+    except Exception as e:
+        raise SecretManagerException(
+            "GCP Secret Managerへのアクセスに失敗しました"
+        ) from e
+
+def _access_secret_version(
+    client: secretmanager.SecretManagerServiceClient,
+    secret_id: str,
+    version: str,
+    project_id: str,
+) -> bytes:
+    """
+    指定されたSecret Managerのシークレットバージョンにアクセスする
+
+    Parameters
+    ----------
+    client : secretmanager.SecretManagerServiceClient
+        Secret Managerクライアント
+    secret_id : str
+        シークレットID
+    version : str
+        シークレットバージョン
+    project_id : str
+        GCPプロジェクトID
+
+    Returns
+    -------
+    bytes
+        取得したシークレットのバイト列
+    """
+
+    # Secret Managerのシークレットバージョンにアクセスする
+    name = f"projects/{project_id}/secrets/{secret_id}/versions/{version}"
+    response = client.access_secret_version(request={"name": name})
+    # 取得したシークレットのバイト列を返す
+    return response.payload.data
 
 def _write_subject_token_from_config(subject_token: str) -> None:
     """
@@ -261,12 +412,16 @@ def _get_gcp_secret_key(gcp_config: GcpConfig) -> Optional[bytes]:
 
     # secret_idを組み立てる
     secret_id = f"{secret_name_from_config}-{app_env}"
-    
+
+    # GCP Secret Managerから復号鍵を取得する
     try:
         client = secretmanager.SecretManagerServiceClient()
-        name = f"projects/{project_id}/secrets/{secret_id}/versions/latest"
-        response = client.access_secret_version(request={"name": name})
-        return response.payload.data
+        return _access_secret_version(
+            client,
+            secret_id,
+            "latest",
+            project_id,
+        )
     except Exception as e:
         raise CryptoException(f"GCP Secret Managerからの鍵取得に失敗しました: {e}")
 
