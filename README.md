@@ -325,9 +325,38 @@ WIF を利用するには、`app_config.json` の `gcp` セクションで以下
 - `sts_url`: Security Token Service (STS) のエンドポイントURL。デフォルト値が設定されています。
 - `iam_credentials_url_base`: IAM Credentials API のベースURL。デフォルト値が設定されています。
 
-また、自前 JWT の署名に使用する秘密鍵のパスを環境変数 `WIF_PRIVATE_KEY_PATH` で指定する必要があります（例: `/path/to/your/private_key.pem`）。指定がない場合は、デフォルトで `~/.ssh/uw_private_key.pem` が使用されます。
+また、自前 JWT の署名に使用する秘密鍵のパスを環境変数 `WIF_PRIVATE_KEY_PATH` で指定できます（例: `/path/to/your/private_key.pem`）。指定がない場合は、デフォルトで `~/.config/gcp/secret/dev/uw_private_key.pem` が使用されます。
 
 ※ 例: `GCP_SECRET_NAME=my-app-secret`, `APP_ENV=prod` の場合、GCPから `my-app-secret-prod` のシークレットを取得します。WIF を使用する場合、`GCP_PROJECT_ID` と `GCP_SECRET_NAME` は WIF 無効時のフォールバックとしてのみ機能します。
+
+### 任意のGCP Secret Managerシークレットを取得する
+
+暗号化ファイルの復号鍵以外のシークレットを取得する場合は、`libcore_hng.utils.secret_manager.get_secret()` を使用します。認証情報の交換やSecret Managerクライアントの生成はライブラリが行い、戻り値は解釈されていない `bytes` です。
+
+```python
+import json
+
+from libcore_hng.utils.secret_manager import get_secret
+
+raw_secret = get_secret(
+    "personyx-config",
+    version="latest",
+    project_id="my-gcp-project",
+)
+
+# JSONやテキストへの変換は呼び出し側で行う
+config = json.loads(raw_secret)
+```
+
+- `secret_id`: Secret ManagerのシークレットIDを指定します。`projects/...` のようなリソース名ではなく、ID部分だけを指定してください。
+- `version`: バージョン番号または `latest` を指定します。既定値は `latest` です。
+- `project_id`: Secretが存在するGCPプロジェクトIDです。省略した場合は、`GCP_PROJECT_ID`、初期化済みGCP設定の `project_id` の順に使われます。
+
+通常のGoogle認証（ADC）を使う場合、実行環境にADCを設定し、その認証主体に対象Secretへの `roles/secretmanager.secretAccessor` を付与してください。権限は可能であればプロジェクト全体ではなく、対象のSecretに付与します。
+
+カスタムWIFを使う場合は、GCP設定の `use_custom_wif_flow` を有効にし、Workload Identity Pool/Provider、`project_number`、`service_account_email`、`issuer` など既存WIFフローの設定を行います。環境変数を使う場合、実装が参照する `GCP_PROJECT_NUMBER`、`GCP_WIF_POOL_ID`、`GCP_WIF_PROVIDER_ID`、`GCP_WIF_ISSUER`、`GCP_WIF_KID` を設定します。JWT署名用秘密鍵は `WIF_PRIVATE_KEY_PATH` で指定できます（省略時は `~/.config/gcp/secret/dev/uw_private_key.pem`）。Secret Manager、STS、IAM Credentials APIを有効にし、Secretを読み取るサービスアカウントには `roles/secretmanager.secretAccessor`、WIFの主体にはサービスアカウントを偽装するための `roles/iam.workloadIdentityUser` を付与してください。Secret取得用の `project_id` は、WIFプールの `project_number` とは別に指定できます。
+
+形式が不正な引数には `ValueError`、GCP設定不足やSecret Managerへのアクセス失敗には `libcore_hng.exceptions.SecretManagerException` が送出されます。Secretの値はログや例外メッセージに出力しません。
 
 ---
 
